@@ -1,0 +1,1059 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>ReelCall</title>
+<style>
+  :root {
+    --bg: #1a1a1a;
+    --panel: #232323;
+    --border: #383838;
+    --accent: #c9a24b;
+    --accent-text: #1a1a1a;
+    --text: #e8e8e8;
+    --muted: #8a8a8a;
+    --already: #3a3a3a;
+    --bg-text: #e8e8e8;
+    --bg-muted: #8a8a8a;
+  }
+  * { box-sizing: border-box; }
+  body {
+    font-family: -apple-system, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    margin: 0;
+    display: flex;
+    height: 100vh;
+  }
+  #sidebar {
+    width: 300px;
+    background: var(--panel);
+    border-right: 1px solid var(--border);
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    overflow-y: auto;
+  }
+  #main {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  #toolbar {
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    gap: 10px;
+    align-items: center;
+  }
+  #selectedCount { color: var(--bg-text, var(--text)); }
+  #grid {
+    flex: 1;
+    overflow-y: auto;
+    padding: 16px;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+    gap: 12px;
+    align-content: start;
+  }
+  .card {
+    background: var(--panel);
+    border: 2px solid var(--border);
+    border-radius: 6px;
+    cursor: pointer;
+    user-select: none;
+    position: relative;
+  }
+  .card .thumb-wrap {
+    border-radius: 4px 4px 0 0;
+    overflow: hidden;
+    position: relative;
+  }
+  .card.selected { border-color: var(--accent); }
+  .card.already { opacity: 0.4; }
+  .card img { width: 100%; height: 100px; object-fit: cover; display: block; background: #111; }
+  .card .name { font-size: 11px; padding: 6px 6px 2px 6px; color: var(--muted); word-break: break-all; }
+  .card .date-time { font-size: 10px; padding: 0 6px 6px 6px; color: #6a6a6a; }
+  .card .check {
+    position: absolute; top: 6px; left: 6px; width: 18px; height: 18px;
+    border-radius: 4px; border: 2px solid #fff; background: rgba(0,0,0,0.4);
+    z-index: 5;
+  }
+  .card.selected .check { background: var(--accent); border-color: var(--accent); }
+  .card.already .name::after { content: " (already imported)"; color: #d97070; }
+  .card .tooltip {
+    display: none;
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    background: rgba(0, 0, 0, 0.8);
+    color: var(--text);
+    font-size: 11px;
+    padding: 5px 8px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    z-index: 4;
+  }
+  .thumb-wrap:hover .tooltip { display: block; }
+  input, select, button {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    color: var(--text);
+    padding: 8px 10px;
+    border-radius: 4px;
+    font-size: 13px;
+  }
+  button {
+    background: var(--accent);
+    color: var(--accent-text, #1a1a1a);
+    font-weight: 600;
+    cursor: pointer;
+    border: none;
+  }
+  button.secondary { background: var(--panel); color: var(--text); border: 1px solid var(--border); }
+  button:disabled { opacity: 0.4; cursor: not-allowed; }
+  h3 { margin: 0 0 6px 0; font-size: 13px; text-transform: uppercase; color: var(--muted); letter-spacing: 0.05em; }
+  .batch-item { background: var(--panel); border-radius: 4px; padding: 8px; font-size: 12px; margin-bottom: 6px; border: 1px solid var(--border); }
+  .batch-item .count { color: var(--accent); }
+  label { font-size: 12px; color: var(--muted); }
+  #status { font-size: 12px; color: var(--bg-muted, var(--muted)); padding: 0 16px 12px; }
+  #progressPanel { padding: 10px 16px; border-bottom: 1px solid var(--border); }
+  #progressLabel { font-size: 13px; margin-bottom: 6px; color: var(--bg-text, var(--text)); }
+  .progress-track {
+    background: var(--already);
+    border-radius: 4px;
+    height: 10px;
+    overflow: hidden;
+  }
+  .progress-fill {
+    background: var(--accent);
+    height: 100%;
+    width: 0%;
+    transition: width 0.3s ease;
+  }
+  #progressStats { font-size: 11px; color: var(--bg-muted, var(--muted)); margin-top: 6px; display: flex; gap: 14px; }
+
+  .gear-btn {
+    width: 100%;
+    background: transparent;
+    border: 1px solid var(--border);
+    color: var(--muted);
+    font-size: 18px;
+    padding: 8px;
+    border-radius: 4px;
+    cursor: pointer;
+  }
+  .gear-btn:hover { color: var(--text); border-color: var(--accent); }
+
+  .modal-overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.6);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 100;
+  }
+  .modal-box {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    width: 360px;
+    max-width: 90vw;
+    max-height: 80vh;
+    overflow-y: auto;
+  }
+  .modal-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 16px;
+    border-bottom: 1px solid var(--border);
+  }
+  .modal-header h2 { margin: 0; font-size: 15px; }
+  .modal-close {
+    background: none;
+    border: none;
+    color: var(--muted);
+    font-size: 20px;
+    cursor: pointer;
+    padding: 0 4px;
+  }
+  .modal-close:hover { color: var(--text); }
+  .modal-tabs {
+    display: flex;
+    border-bottom: 1px solid var(--border);
+  }
+  .tab-btn {
+    flex: 1;
+    background: none;
+    border: none;
+    border-radius: 0;
+    color: var(--muted);
+    padding: 10px;
+    cursor: pointer;
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+  .tab-btn.active { color: var(--accent); border-bottom: 2px solid var(--accent); }
+  .modal-content { padding: 16px; }
+  .tab-panel { display: none; }
+  .tab-panel.active { display: block; }
+  .favorites-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 8px;
+  }
+  .favorite-swatch {
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    border: 2px solid var(--border);
+    cursor: pointer;
+    position: relative;
+  }
+  .favorite-swatch:hover { border-color: var(--accent); }
+  .favorite-swatch .remove-fav {
+    position: absolute;
+    top: -6px;
+    right: -6px;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: #111;
+    border: 1px solid var(--border);
+    color: var(--muted);
+    font-size: 10px;
+    line-height: 14px;
+    text-align: center;
+    cursor: pointer;
+    display: none;
+  }
+  .favorite-swatch:hover .remove-fav { display: block; }
+
+  .theme-pad-wrap {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+  }
+  .theme-pad-labels-y {
+    writing-mode: vertical-rl;
+    transform: rotate(180deg);
+    font-size: 10px;
+    color: var(--muted);
+    text-align: center;
+    height: 220px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .theme-pad-col { display: flex; flex-direction: column; align-items: center; }
+  .theme-pad-label-top { font-size: 10px; color: var(--muted); margin-bottom: 4px; }
+  .theme-pad {
+    position: relative;
+    width: 220px;
+    height: 220px;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    background:
+      linear-gradient(to bottom, white, black),
+      linear-gradient(to right, white, black);
+    background-blend-mode: multiply;
+    cursor: crosshair;
+    touch-action: none;
+  }
+  .theme-pad-label-bottom {
+    display: flex;
+    justify-content: space-between;
+    width: 220px;
+    font-size: 10px;
+    color: var(--muted);
+    margin-top: 4px;
+  }
+  .theme-marker {
+    position: absolute;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    border: 2px solid var(--accent);
+    background: rgba(255,255,255,0.2);
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+    box-shadow: 0 0 4px rgba(0,0,0,0.6);
+  }
+  .theme-swatch {
+    width: 32px;
+    height: 32px;
+    border-radius: 6px;
+    border: 2px solid var(--border);
+    cursor: pointer;
+    position: relative;
+  }
+  .theme-swatch:hover { border-color: var(--accent); }
+  .theme-swatch .remove-fav {
+    position: absolute;
+    top: -6px;
+    right: -6px;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: #111;
+    border: 1px solid var(--border);
+    color: var(--muted);
+    font-size: 10px;
+    line-height: 14px;
+    text-align: center;
+    cursor: pointer;
+    display: none;
+  }
+  .theme-swatch:hover .remove-fav { display: block; }
+</style>
+</head>
+<body>
+
+<div id="sidebar">
+  <div>
+    <h3>Source</h3>
+    <select id="driveSelect"></select>
+    <button class="secondary" id="scanBtn" style="width:100%; margin-top:6px;">Scan for videos</button>
+  </div>
+
+  <div>
+    <h3>New Batch</h3>
+    <label>Event name</label>
+    <input id="eventName" placeholder="Beach Trip" style="width:100%; margin-bottom:6px;">
+    <label>Destination folder</label>
+    <input id="destFolder" placeholder="C:\Users\you\Videos\Imports" style="width:100%; margin-bottom:6px;">
+    <button class="secondary" id="browseBtn" style="width:100%; margin-bottom:6px;">Browse...</button>
+    <button id="addBatchBtn" style="width:100%;" disabled>Add selected as batch</button>
+    <button id="importNowBtn" class="secondary" style="width:100%; margin-top:6px;" disabled>Import this now</button>
+    <div style="font-size:11px; color:var(--muted); margin-top:4px;">
+      Click a file to select. Shift-click to select a range.
+    </div>
+  </div>
+
+  <div>
+    <h3>Queued Batches</h3>
+    <div id="batchList"></div>
+    <button id="runImportBtn" style="width:100%; margin-top:8px;" disabled>Import all batches</button>
+  </div>
+
+  <div style="margin-top:auto; padding-top:12px; border-top:1px solid var(--border);">
+    <button id="settingsGearBtn" class="gear-btn" title="Settings">&#9881;</button>
+  </div>
+</div>
+
+<div id="settingsModal" class="modal-overlay" style="display:none;">
+  <div class="modal-box">
+    <div class="modal-header">
+      <h2>Settings</h2>
+      <button id="closeSettingsBtn" class="modal-close">&times;</button>
+    </div>
+    <div class="modal-tabs">
+      <button class="tab-btn active" data-tab="appearance">Appearance</button>
+      <button class="tab-btn" data-tab="theme">Theme</button>
+    </div>
+    <div class="modal-content">
+      <div id="tab-appearance" class="tab-panel">
+        <label>Accent color</label>
+        <input type="color" id="accentColorPicker" value="#c9a24b" style="width:100%; height:36px; padding:2px; cursor:pointer;">
+        <div style="display:flex; gap:8px; margin-top:8px;">
+          <button id="addFavoriteBtn" class="secondary" style="flex:1;">Add to favorites</button>
+          <button id="resetAccentBtn" class="secondary" style="flex:1;">Reset to default</button>
+        </div>
+        <h3 style="margin-top:18px;">Favorites</h3>
+        <div id="favoritesList" class="favorites-grid"></div>
+      </div>
+      <div id="tab-theme" class="tab-panel">
+        <div class="theme-pad-col">
+          <div class="theme-pad-label-top">Drag to set panel (up/down) and background (left/right)</div>
+          <div class="theme-pad-wrap">
+            <div class="theme-pad-labels-y">Panel: white ↔ black</div>
+            <div>
+              <div id="themePad" class="theme-pad">
+                <div id="themeMarker" class="theme-marker"></div>
+              </div>
+              <div class="theme-pad-label-bottom"><span>Background white</span><span>Background black</span></div>
+            </div>
+          </div>
+        </div>
+        <div style="display:flex; gap:8px; margin-top:8px;">
+          <button id="addThemeFavoriteBtn" class="secondary" style="flex:1;">Add to favorites</button>
+          <button id="resetThemeBtn" class="secondary" style="flex:1;">Reset to default</button>
+        </div>
+        <h3 style="margin-top:18px;">Favorites</h3>
+        <div id="themeFavoritesList" class="favorites-grid"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="main">
+  <div id="toolbar">
+    <strong id="selectedCount">0 selected</strong>
+    <button class="secondary" id="selectAllBtn">Select all</button>
+    <button class="secondary" id="clearSelectionBtn">Clear selection</button>
+  </div>
+  <div id="progressPanel" style="display:none;">
+    <div id="progressLabel"></div>
+    <div class="progress-track"><div id="progressFill" class="progress-fill"></div></div>
+    <div id="progressStats"></div>
+  </div>
+  <div id="grid"></div>
+  <div id="status"></div>
+</div>
+
+<script>
+let files = [];          // all scanned files (excluding already-imported are still shown, greyed)
+let selected = new Set();
+let lastClickedIndex = null;
+let batches = [];        // {eventName, destFolder, files: [...]}
+
+const grid = document.getElementById('grid');
+const status = document.getElementById('status');
+
+async function loadDrives() {
+  const res = await fetch('/api/drives');
+  const data = await res.json();
+  const sel = document.getElementById('driveSelect');
+  sel.innerHTML = '';
+  if (data.drives.length === 0) {
+    const opt = document.createElement('option');
+    opt.textContent = 'No card detected — type path below';
+    sel.appendChild(opt);
+  }
+  data.drives.forEach(d => {
+    const opt = document.createElement('option');
+    opt.value = d; opt.textContent = d;
+    sel.appendChild(opt);
+  });
+  const manual = document.createElement('option');
+  manual.value = '__manual__';
+  manual.textContent = 'Enter path manually...';
+  sel.appendChild(manual);
+}
+
+document.getElementById('scanBtn').addEventListener('click', async () => {
+  let source = document.getElementById('driveSelect').value;
+  if (source === '__manual__' || !source) {
+    source = prompt('Enter full source path:');
+    if (!source) return;
+  }
+  status.textContent = 'Scanning...';
+  const res = await fetch('/api/scan?source=' + encodeURIComponent(source));
+  const data = await res.json();
+  if (data.error) { status.textContent = data.error; return; }
+  files = data.files;
+  selected.clear();
+  renderGrid();
+  status.textContent = `Found ${files.length} video file(s), ${files.filter(f=>f.already_imported).length} already imported.`;
+});
+
+function renderGrid() {
+  grid.innerHTML = '';
+  files.forEach((f, idx) => {
+    const card = document.createElement('div');
+    card.className = 'card' + (f.already_imported ? ' already' : '') + (selected.has(idx) ? ' selected' : '');
+    card.dataset.idx = idx;
+
+    const img = document.createElement('img');
+    img.src = '/api/thumbnail?path=' + encodeURIComponent(f.path);
+    img.loading = 'lazy';
+    img.onerror = () => { img.style.display = 'none'; };
+
+    const check = document.createElement('div');
+    check.className = 'check';
+
+    const name = document.createElement('div');
+    name.className = 'name';
+    name.textContent = f.filename;
+
+    const dateTime = document.createElement('div');
+    dateTime.className = 'date-time';
+    dateTime.textContent = f.date_time || '';
+
+    const tooltip = document.createElement('div');
+    tooltip.className = 'tooltip';
+    const tooltipParts = [f.resolution, f.bit_depth, f.chroma].filter(Boolean);
+    tooltip.textContent = tooltipParts.length ? tooltipParts.join(' · ') : 'No metadata available';
+
+    const thumbWrap = document.createElement('div');
+    thumbWrap.className = 'thumb-wrap';
+    thumbWrap.appendChild(img);
+    thumbWrap.appendChild(tooltip);
+
+    card.appendChild(check);
+    card.appendChild(thumbWrap);
+    card.appendChild(name);
+    card.appendChild(dateTime);
+
+    card.addEventListener('click', (e) => handleCardClick(idx, e));
+    grid.appendChild(card);
+  });
+  updateSelectedCount();
+}
+
+function handleCardClick(idx, e) {
+  if (files[idx].already_imported) return; // can't select already-imported files
+  if (e.shiftKey && lastClickedIndex !== null) {
+    const [a, b] = [lastClickedIndex, idx].sort((x, y) => x - y);
+    for (let i = a; i <= b; i++) {
+      if (!files[i].already_imported) selected.add(i);
+    }
+  } else {
+    if (selected.has(idx)) selected.delete(idx);
+    else selected.add(idx);
+    lastClickedIndex = idx;
+  }
+  renderGrid();
+}
+
+function updateSelectedCount() {
+  document.getElementById('selectedCount').textContent = `${selected.size} selected`;
+  document.getElementById('addBatchBtn').disabled = selected.size === 0;
+  document.getElementById('importNowBtn').disabled = selected.size === 0;
+}
+
+document.getElementById('selectAllBtn').addEventListener('click', () => {
+  files.forEach((f, idx) => {
+    if (!f.already_imported) selected.add(idx);
+  });
+  renderGrid();
+});
+
+document.getElementById('clearSelectionBtn').addEventListener('click', () => {
+  selected.clear();
+  renderGrid();
+});
+
+document.getElementById('browseBtn').addEventListener('click', async () => {
+  const current = document.getElementById('destFolder').value.trim();
+  document.getElementById('browseBtn').textContent = 'Opening...';
+  document.getElementById('browseBtn').disabled = true;
+  try {
+    const res = await fetch('/api/pick_folder?start=' + encodeURIComponent(current));
+    const data = await res.json();
+    if (data.error) {
+      alert(data.error);
+    } else if (data.path) {
+      document.getElementById('destFolder').value = data.path;
+      const eventNameField = document.getElementById('eventName');
+      if (!eventNameField.value.trim()) {
+        // auto-fill event name from the folder's own name, stripping a
+        // leading "7 - " style month-number prefix if present
+        const parts = data.path.split(/[\\/]/).filter(Boolean);
+        const folderName = parts[parts.length - 1] || '';
+        eventNameField.value = folderName.replace(/^\d+\s*-\s*/, '');
+      }
+    }
+  } finally {
+    document.getElementById('browseBtn').textContent = 'Browse...';
+    document.getElementById('browseBtn').disabled = false;
+  }
+});
+
+document.getElementById('addBatchBtn').addEventListener('click', () => {
+  const eventName = document.getElementById('eventName').value.trim();
+  const destFolder = document.getElementById('destFolder').value.trim();
+  if (!eventName || !destFolder) {
+    alert('Enter an event name and destination folder first.');
+    return;
+  }
+  const batchFiles = Array.from(selected).map(idx => files[idx]);
+  batches.push({ eventName, destFolder, files: batchFiles });
+
+  // remove batched files from the available pool so they can't be double-added
+  const selectedArr = Array.from(selected).sort((a,b) => b - a);
+  selectedArr.forEach(idx => files.splice(idx, 1));
+  selected.clear();
+  lastClickedIndex = null;
+
+  document.getElementById('eventName').value = '';
+  renderGrid();
+  renderBatchList();
+});
+
+function renderBatchList() {
+  const list = document.getElementById('batchList');
+  list.innerHTML = '';
+  batches.forEach((b, i) => {
+    const div = document.createElement('div');
+    div.className = 'batch-item';
+    div.innerHTML = `<strong>${b.eventName}</strong><br>
+      <span class="count">${b.files.length} file(s)</span> → ${b.destFolder}`;
+    list.appendChild(div);
+  });
+  document.getElementById('runImportBtn').disabled = batches.length === 0;
+}
+
+function formatBytes(bytes) {
+  if (!bytes || bytes <= 0) return '0 MB';
+  const gb = bytes / (1024 ** 3);
+  if (gb >= 1) return gb.toFixed(2) + ' GB';
+  const mb = bytes / (1024 ** 2);
+  return mb.toFixed(0) + ' MB';
+}
+
+function showProgressPanel() {
+  document.getElementById('progressPanel').style.display = 'block';
+}
+
+function hideProgressPanel() {
+  document.getElementById('progressPanel').style.display = 'none';
+}
+
+async function runBatch(b) {
+  showProgressPanel();
+  document.getElementById('progressLabel').textContent = `Importing "${b.eventName}"...`;
+  document.getElementById('progressFill').style.width = '0%';
+  document.getElementById('progressStats').textContent = '';
+
+  const startRes = await fetch('/api/start_import_batch', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      event_name: b.eventName,
+      dest_folder: b.destFolder,
+      files: b.files.map(f => ({ path: f.path, filename: f.filename, size: f.size })),
+    }),
+  });
+  const { job_id } = await startRes.json();
+
+  let lastBytes = 0;
+  let lastTime = Date.now();
+  let rateDisplay = '';
+
+  // poll until the job reports complete
+  while (true) {
+    await new Promise(r => setTimeout(r, 400));
+    const res = await fetch(`/api/import_progress/${job_id}`);
+    const job = await res.json();
+    if (job.error) break;
+
+    const now = Date.now();
+    const elapsedSec = (now - lastTime) / 1000;
+    const bytesDelta = job.bytes_done - lastBytes;
+    if (elapsedSec > 0.15) {
+      const rate = bytesDelta / elapsedSec; // bytes/sec
+      rateDisplay = rate > 0 ? formatBytes(rate) + '/s' : rateDisplay;
+      lastBytes = job.bytes_done;
+      lastTime = now;
+    }
+
+    const pct = job.total_bytes > 0 ? Math.min(100, (job.bytes_done / job.total_bytes) * 100) : 0;
+    document.getElementById('progressFill').style.width = pct.toFixed(1) + '%';
+    document.getElementById('progressLabel').textContent =
+      `Importing "${b.eventName}"${job.current_file ? ' — ' + job.current_file : ''}`;
+    document.getElementById('progressStats').innerHTML =
+      `<span>${pct.toFixed(0)}%</span>` +
+      `<span>${rateDisplay || 'calculating...'}</span>` +
+      `<span>${formatBytes(job.bytes_done)} / ${formatBytes(job.total_bytes)}</span>` +
+      `<span>${job.files_done}/${job.total_files} files</span>`;
+
+    if (job.status === 'complete') {
+      status.textContent = `Imported "${b.eventName}": ${job.results.filter(r=>r.status==='imported').length} file(s) → ${job.dest_folder}`;
+      return job;
+    }
+  }
+}
+
+document.getElementById('runImportBtn').addEventListener('click', async () => {
+  status.textContent = 'Importing...';
+  for (const b of batches) {
+    await runBatch(b);
+  }
+  batches = [];
+  renderBatchList();
+  hideProgressPanel();
+  status.textContent += ' — All batches complete.';
+});
+
+document.getElementById('importNowBtn').addEventListener('click', async () => {
+  const eventName = document.getElementById('eventName').value.trim();
+  const destFolder = document.getElementById('destFolder').value.trim();
+  if (!eventName || !destFolder) {
+    alert('Enter an event name and destination folder first.');
+    return;
+  }
+  const batchFiles = Array.from(selected).map(idx => files[idx]);
+  if (batchFiles.length === 0) {
+    alert('Select at least one file first.');
+    return;
+  }
+
+  document.getElementById('importNowBtn').disabled = true;
+  status.textContent = 'Importing...';
+  await runBatch({ eventName, destFolder, files: batchFiles });
+  hideProgressPanel();
+
+  // remove imported files from the available pool
+  const selectedArr = Array.from(selected).sort((a,b) => b - a);
+  selectedArr.forEach(idx => files.splice(idx, 1));
+  selected.clear();
+  lastClickedIndex = null;
+  document.getElementById('eventName').value = '';
+  renderGrid();
+});
+
+function getContrastTextColor(hex) {
+  // relative luminance check — picks dark or light text for readability
+  const clean = hex.replace('#', '');
+  const r = parseInt(clean.substring(0, 2), 16) / 255;
+  const g = parseInt(clean.substring(2, 4), 16) / 255;
+  const b = parseInt(clean.substring(4, 6), 16) / 255;
+  const linear = (c) => (c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
+  const luminance = 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+  return luminance > 0.45 ? '#1a1a1a' : '#f5f5f5';
+}
+
+function setAccentColor(hex) {
+  document.documentElement.style.setProperty('--accent', hex);
+  document.documentElement.style.setProperty('--accent-text', getContrastTextColor(hex));
+}
+
+document.getElementById('accentColorPicker').addEventListener('input', (e) => {
+  setAccentColor(e.target.value);
+});
+
+document.getElementById('accentColorPicker').addEventListener('change', async (e) => {
+  await fetch('/api/settings', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ accent_color: e.target.value }),
+  });
+});
+
+// ---------- settings modal ----------
+
+let favoriteColors = [];
+
+function renderFavorites() {
+  const list = document.getElementById('favoritesList');
+  list.innerHTML = '';
+  if (favoriteColors.length === 0) {
+    list.innerHTML = '<div style="font-size:11px; color:var(--muted);">No favorites saved yet.</div>';
+    return;
+  }
+  favoriteColors.forEach((color) => {
+    const swatch = document.createElement('div');
+    swatch.className = 'favorite-swatch';
+    swatch.style.background = color;
+    swatch.title = color;
+
+    swatch.addEventListener('click', async (e) => {
+      if (e.target.classList.contains('remove-fav')) return;
+      setAccentColor(color);
+      document.getElementById('accentColorPicker').value = color;
+      await fetch('/api/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ accent_color: color }),
+      });
+    });
+
+    const removeBtn = document.createElement('div');
+    removeBtn.className = 'remove-fav';
+    removeBtn.textContent = '×';
+    removeBtn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      favoriteColors = favoriteColors.filter(c => c !== color);
+      renderFavorites();
+      await fetch('/api/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ accent_favorites: JSON.stringify(favoriteColors) }),
+      });
+    });
+    swatch.appendChild(removeBtn);
+
+    list.appendChild(swatch);
+  });
+}
+
+document.getElementById('addFavoriteBtn').addEventListener('click', async () => {
+  const current = document.getElementById('accentColorPicker').value;
+  if (!favoriteColors.includes(current)) {
+    favoriteColors.push(current);
+    renderFavorites();
+    await fetch('/api/settings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ accent_favorites: JSON.stringify(favoriteColors) }),
+    });
+  }
+});
+
+document.getElementById('resetAccentBtn').addEventListener('click', async () => {
+  const defaultAccent = '#c9a24b';
+  setAccentColor(defaultAccent);
+  document.getElementById('accentColorPicker').value = defaultAccent;
+  await fetch('/api/settings', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ accent_color: defaultAccent }),
+  });
+});
+
+document.getElementById('settingsGearBtn').addEventListener('click', () => {
+  document.getElementById('settingsModal').style.display = 'flex';
+});
+
+document.getElementById('closeSettingsBtn').addEventListener('click', () => {
+  document.getElementById('settingsModal').style.display = 'none';
+});
+
+document.getElementById('settingsModal').addEventListener('click', (e) => {
+  if (e.target.id === 'settingsModal') {
+    document.getElementById('settingsModal').style.display = 'none';
+  }
+});
+
+document.querySelectorAll('.tab-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+    document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
+    btn.classList.add('active');
+    document.getElementById('tab-' + btn.dataset.tab).classList.add('active');
+  });
+});
+// activate the first tab by default
+document.querySelector('.tab-btn')?.classList.add('active');
+document.querySelector('.tab-panel')?.classList.add('active');
+
+// ---------- theme pad (panel + background) ----------
+
+function grayToHex(gray) {
+  const clamped = Math.max(0, Math.min(255, Math.round(gray)));
+  const hex = clamped.toString(16).padStart(2, '0');
+  return `#${hex}${hex}${hex}`;
+}
+
+function hexToGray(hex) {
+  // assumes a neutral gray hex like #a0a0a0 — just reads the red channel
+  return parseInt(hex.replace('#', '').substring(0, 2), 16);
+}
+
+function pickContrastSet(baseHex) {
+  // works purely off the gray value (these swatches are always neutral grays)
+  // and picks text/muted/already colors that keep a guaranteed minimum
+  // distance from the base color, instead of flipping between two fixed
+  // values at the halfway point (which left muted text nearly invisible
+  // whenever the base gray landed in the middle of the range)
+  const gray = hexToGray(baseHex);
+  const isLight = gray >= 128;
+
+  const text = isLight ? '#1a1a1a' : '#e8e8e8';
+
+  let mutedGray = isLight ? gray - 90 : gray + 90;
+  mutedGray = Math.max(0, Math.min(255, mutedGray));
+  if (Math.abs(mutedGray - gray) < 70) {
+    // clamped too close to the edge to get enough separation — push further
+    mutedGray = isLight ? Math.max(0, gray - 160) : Math.min(255, gray + 160);
+  }
+
+  let alreadyGray = isLight ? gray + 50 : gray - 50;
+  alreadyGray = Math.max(0, Math.min(255, alreadyGray));
+
+  return {
+    text,
+    muted: grayToHex(mutedGray),
+    already: grayToHex(alreadyGray),
+  };
+}
+
+function updateTextContrastForPanel(panelHex) {
+  const { text, muted, already } = pickContrastSet(panelHex);
+  document.documentElement.style.setProperty('--text', text);
+  document.documentElement.style.setProperty('--muted', muted);
+  document.documentElement.style.setProperty('--already', already);
+}
+
+function updateTextContrastForBg(bgHex) {
+  // separate from panel contrast — this covers text sitting directly on
+  // the raw page background (toolbar, status line, progress panel)
+  const { text, muted } = pickContrastSet(bgHex);
+  document.documentElement.style.setProperty('--bg-text', text);
+  document.documentElement.style.setProperty('--bg-muted', muted);
+}
+
+function getContrastLuminance(hex) {
+  const clean = hex.replace('#', '');
+  const r = parseInt(clean.substring(0, 2), 16) / 255;
+  const g = parseInt(clean.substring(2, 4), 16) / 255;
+  const b = parseInt(clean.substring(4, 6), 16) / 255;
+  const linear = (c) => (c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
+  return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+}
+
+let currentPanelHex = '#232323';
+let currentBgHex = '#1a1a1a';
+let themeFavorites = [];
+
+function applyTheme(panelHex, bgHex) {
+  currentPanelHex = panelHex;
+  currentBgHex = bgHex;
+  document.documentElement.style.setProperty('--panel', panelHex);
+  document.documentElement.style.setProperty('--bg', bgHex);
+  updateTextContrastForPanel(panelHex);
+  updateTextContrastForBg(bgHex);
+}
+
+function setMarkerFromTheme(panelHex, bgHex) {
+  const pad = document.getElementById('themePad');
+  const marker = document.getElementById('themeMarker');
+  const w = pad.clientWidth || 220;
+  const h = pad.clientHeight || 220;
+  const panelGray = hexToGray(panelHex);
+  const bgGray = hexToGray(bgHex);
+  const x = (1 - bgGray / 255) * w;      // left = bg white, right = bg black
+  const y = (1 - panelGray / 255) * h;   // top = panel white, bottom = panel black
+  marker.style.left = x + 'px';
+  marker.style.top = y + 'px';
+}
+
+async function saveThemeSetting() {
+  await fetch('/api/settings', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ panel_color: currentPanelHex, bg_color: currentBgHex }),
+  });
+}
+
+function handlePadInteraction(clientX, clientY) {
+  const pad = document.getElementById('themePad');
+  const rect = pad.getBoundingClientRect();
+  const x = Math.max(0, Math.min(rect.width, clientX - rect.left));
+  const y = Math.max(0, Math.min(rect.height, clientY - rect.top));
+
+  const bgGray = 255 * (1 - x / rect.width);
+  const panelGray = 255 * (1 - y / rect.height);
+  const panelHex = grayToHex(panelGray);
+  const bgHex = grayToHex(bgGray);
+
+  document.getElementById('themeMarker').style.left = x + 'px';
+  document.getElementById('themeMarker').style.top = y + 'px';
+  applyTheme(panelHex, bgHex);
+}
+
+(function setupThemePadDragging() {
+  const pad = document.getElementById('themePad');
+  let dragging = false;
+
+  pad.addEventListener('pointerdown', (e) => {
+    dragging = true;
+    pad.setPointerCapture(e.pointerId);
+    handlePadInteraction(e.clientX, e.clientY);
+  });
+  pad.addEventListener('pointermove', (e) => {
+    if (dragging) handlePadInteraction(e.clientX, e.clientY);
+  });
+  pad.addEventListener('pointerup', () => {
+    if (dragging) { dragging = false; saveThemeSetting(); }
+  });
+  pad.addEventListener('pointercancel', () => { dragging = false; });
+})();
+
+function renderThemeFavorites() {
+  const list = document.getElementById('themeFavoritesList');
+  list.innerHTML = '';
+  if (themeFavorites.length === 0) {
+    list.innerHTML = '<div style="font-size:11px; color:var(--muted);">No favorites saved yet.</div>';
+    return;
+  }
+  themeFavorites.forEach((theme) => {
+    const swatch = document.createElement('div');
+    swatch.className = 'theme-swatch';
+    swatch.style.background = `linear-gradient(135deg, ${theme.bg} 50%, ${theme.panel} 50%)`;
+    swatch.title = `Panel ${theme.panel} / Background ${theme.bg}`;
+
+    swatch.addEventListener('click', async (e) => {
+      if (e.target.classList.contains('remove-fav')) return;
+      applyTheme(theme.panel, theme.bg);
+      setMarkerFromTheme(theme.panel, theme.bg);
+      await saveThemeSetting();
+    });
+
+    const removeBtn = document.createElement('div');
+    removeBtn.className = 'remove-fav';
+    removeBtn.textContent = '×';
+    removeBtn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      themeFavorites = themeFavorites.filter(t => !(t.panel === theme.panel && t.bg === theme.bg));
+      renderThemeFavorites();
+      await fetch('/api/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ theme_favorites: JSON.stringify(themeFavorites) }),
+      });
+    });
+    swatch.appendChild(removeBtn);
+    list.appendChild(swatch);
+  });
+}
+
+document.getElementById('addThemeFavoriteBtn').addEventListener('click', async () => {
+  const exists = themeFavorites.some(t => t.panel === currentPanelHex && t.bg === currentBgHex);
+  if (!exists) {
+    themeFavorites.push({ panel: currentPanelHex, bg: currentBgHex });
+    renderThemeFavorites();
+    await fetch('/api/settings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ theme_favorites: JSON.stringify(themeFavorites) }),
+    });
+  }
+});
+
+document.getElementById('resetThemeBtn').addEventListener('click', async () => {
+  const defaultPanel = '#232323';
+  const defaultBg = '#1a1a1a';
+  applyTheme(defaultPanel, defaultBg);
+  setMarkerFromTheme(defaultPanel, defaultBg);
+  await saveThemeSetting();
+});
+
+async function loadSettings() {
+  try {
+    const res = await fetch('/api/settings');
+    const data = await res.json();
+    if (data.last_dest_folder) {
+      document.getElementById('destFolder').value = data.last_dest_folder;
+    }
+    const accentColor = data.accent_color || '#c9a24b';
+    setAccentColor(accentColor);
+    document.getElementById('accentColorPicker').value = accentColor;
+
+    try {
+      favoriteColors = JSON.parse(data.accent_favorites || '[]');
+    } catch (e) {
+      favoriteColors = [];
+    }
+    renderFavorites();
+
+    const panelHex = data.panel_color || '#232323';
+    const bgHex = data.bg_color || '#1a1a1a';
+    applyTheme(panelHex, bgHex);
+    setMarkerFromTheme(panelHex, bgHex);
+
+    try {
+      themeFavorites = JSON.parse(data.theme_favorites || '[]');
+    } catch (e) {
+      themeFavorites = [];
+    }
+    renderThemeFavorites();
+  } catch (e) {
+    // fall back to defaults already set in CSS
+  }
+}
+
+loadDrives();
+loadSettings();
+</script>
+</body>
+</html>
