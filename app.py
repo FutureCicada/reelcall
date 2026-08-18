@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """
-ReelCall — local video import & rename tool
+S1RII Import UI — local web app
 Run: python app.py, then open http://127.0.0.1:5151
 """
 
+import calendar
 import hashlib
 import json
 import os
@@ -331,24 +332,43 @@ import_jobs_lock = threading.Lock()
 COPY_CHUNK_SIZE = 4 * 1024 * 1024  # 4MB
 
 
-def resolve_dest_root(browsed_folder, event_name):
-    """Existing-folder-matches-event -> use directly, else create a 'N - EventName' subfolder."""
-    month_number = datetime.now().month  # e.g. 7, not "07"
-    folder_name = f"{month_number} - {event_name}"
-    if browsed_folder.name.strip().lower() == folder_name.strip().lower():
-        dest_root = browsed_folder
-    else:
-        dest_root = browsed_folder / folder_name
+def resolve_dest_root_and_month(browsed_folder, event_name):
+    """
+    If the browsed folder already matches this event (i.e. it's named
+    'N - EventName'), reuse it as-is and use ITS month number for file
+    naming — not today's date. This matters when importing footage from
+    an earlier month into a folder created back then (e.g. importing July
+    footage in August shouldn't create a new "8 - EventName" folder next
+    to the existing "7 - EventName" one).
+
+    Otherwise, treat the browsed folder as a parent and create a new
+    subfolder using the current month.
+    """
+    current_month_num = datetime.now().month
+    current_month_name = calendar.month_name[current_month_num]
+
+    match = re.match(r"^(\d{1,2})\s*-\s*(.+)$", browsed_folder.name.strip())
+    if match:
+        folder_month_num = int(match.group(1))
+        folder_event_name = match.group(2).strip()
+        if 1 <= folder_month_num <= 12 and folder_event_name.lower() == event_name.strip().lower():
+            dest_root = browsed_folder
+            month_name = calendar.month_name[folder_month_num]
+            dest_root.mkdir(parents=True, exist_ok=True)
+            return dest_root, month_name
+
+    # not an existing matching folder — create a new one using the current month
+    folder_name = f"{current_month_num} - {event_name}"
+    dest_root = browsed_folder / folder_name
     dest_root.mkdir(parents=True, exist_ok=True)
-    return dest_root
+    return dest_root, current_month_name
 
 
 def run_import_job(job_id, files, event_name, browsed_folder_str):
     browsed_folder = Path(browsed_folder_str)
-    dest_root = resolve_dest_root(browsed_folder, event_name)
+    dest_root, month = resolve_dest_root_and_month(browsed_folder, event_name)
     set_setting("last_dest_folder", str(browsed_folder))
 
-    month = datetime.now().strftime("%B")
     conn = get_db()
     existing = list(dest_root.glob(f"{month}_{event_name}_s00e*.mov"))
     start_seq = len(existing) + 1
@@ -444,5 +464,5 @@ def api_import_progress(job_id):
 
 if __name__ == "__main__":
     init_db()
-    print("Starting ReelCall at http://127.0.0.1:5151")
+    print("Starting S1RII Import UI at http://127.0.0.1:5151")
     app.run(port=5151, debug=True, threaded=True)
