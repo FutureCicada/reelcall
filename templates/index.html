@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<title>ReelCall</title>
+<title>S1RII Import</title>
 <style>
   :root {
     --bg: #1a1a1a;
@@ -73,6 +73,10 @@
   }
   .card.selected { border-color: var(--accent); }
   .card.already { opacity: 0.4; }
+  .card.group-b .name, .card.group-b .date-time {
+    background: rgba(255, 255, 255, 0.08);
+  }
+  .card.group-b .date-time { border-radius: 0 0 4px 4px; }
   .card img { width: 100%; height: 100px; object-fit: cover; display: block; background: #111; }
   .card .name { font-size: 11px; padding: 6px 6px 2px 6px; color: var(--muted); word-break: break-all; }
   .card .date-time { font-size: 10px; padding: 0 6px 6px 6px; color: #6a6a6a; }
@@ -399,6 +403,10 @@
     <strong id="selectedCount">0 selected</strong>
     <button class="secondary" id="selectAllBtn">Select all</button>
     <button class="secondary" id="clearSelectionBtn">Clear selection</button>
+    <label style="display:flex; align-items:center; gap:6px; font-size:12px; color:var(--bg-muted, var(--muted)); margin-left:auto; cursor:pointer;">
+      <input type="checkbox" id="showAlreadyImportedToggle" style="width:auto; padding:0;">
+      Show already imported
+    </label>
   </div>
   <div id="progressPanel" style="display:none;">
     <div id="progressLabel"></div>
@@ -412,6 +420,7 @@
 <script>
 let files = [];          // all scanned files (excluding already-imported are still shown, greyed)
 let selected = new Set();
+let showAlreadyImported = false;
 let lastClickedIndex = null;
 let batches = [];        // {eventName, destFolder, files: [...]}
 
@@ -450,16 +459,37 @@ document.getElementById('scanBtn').addEventListener('click', async () => {
   const data = await res.json();
   if (data.error) { status.textContent = data.error; return; }
   files = data.files;
+  assignTimeGroups(files);
   selected.clear();
   renderGrid();
   status.textContent = `Found ${files.length} video file(s), ${files.filter(f=>f.already_imported).length} already imported.`;
 });
 
+function assignTimeGroups(fileList) {
+  // fileList is already sorted by mtime ascending from the backend.
+  // Groups by calendar day (using the same date shown under each thumbnail),
+  // so every clip shot on the same day shares a group regardless of gaps
+  // between them.
+  let previousDay = null;
+  let groupIndex = -1;
+  fileList.forEach((f) => {
+    const day = (f.date_time || '').split(' ')[0]; // "2026-08-04 05:31 PM" -> "2026-08-04"
+    if (day !== previousDay) {
+      groupIndex++;
+      previousDay = day;
+    }
+    f.groupIndex = groupIndex;
+  });
+}
+
 function renderGrid() {
   grid.innerHTML = '';
   files.forEach((f, idx) => {
+    if (f.already_imported && !showAlreadyImported) return; // hidden by toggle, but idx stays stable for selection
+
     const card = document.createElement('div');
-    card.className = 'card' + (f.already_imported ? ' already' : '') + (selected.has(idx) ? ' selected' : '');
+    const groupClass = (f.groupIndex % 2 === 0) ? 'group-a' : 'group-b';
+    card.className = 'card ' + groupClass + (f.already_imported ? ' already' : '') + (selected.has(idx) ? ' selected' : '');
     card.dataset.idx = idx;
 
     const img = document.createElement('img');
@@ -529,6 +559,11 @@ document.getElementById('selectAllBtn').addEventListener('click', () => {
 
 document.getElementById('clearSelectionBtn').addEventListener('click', () => {
   selected.clear();
+  renderGrid();
+});
+
+document.getElementById('showAlreadyImportedToggle').addEventListener('change', (e) => {
+  showAlreadyImported = e.target.checked;
   renderGrid();
 });
 
