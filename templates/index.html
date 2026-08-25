@@ -141,6 +141,41 @@
   }
   #progressStats { font-size: 11px; color: var(--bg-muted, var(--muted)); margin-top: 6px; display: flex; gap: 14px; }
 
+  .mode-toggle {
+    position: relative;
+    display: flex;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 3px;
+    height: 34px;
+  }
+  .mode-toggle-slider {
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: calc(50% - 3px);
+    height: calc(100% - 6px);
+    background: var(--accent);
+    border-radius: 999px;
+    transition: transform 0.2s ease;
+    z-index: 0;
+  }
+  .mode-toggle-option {
+    position: relative;
+    z-index: 1;
+    flex: 1;
+    background: transparent;
+    border: none;
+    border-radius: 999px;
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    padding: 0;
+  }
+  .mode-toggle-option.active { color: var(--accent-text, #1a1a1a); }
+
   .gear-btn {
     width: 100%;
     background: transparent;
@@ -323,6 +358,14 @@
 
 <div id="sidebar">
   <div>
+    <div class="mode-toggle" id="modeToggle">
+      <div class="mode-toggle-slider" id="modeToggleSlider"></div>
+      <button class="mode-toggle-option active" data-mode="video">Video</button>
+      <button class="mode-toggle-option" data-mode="photo">Photo</button>
+    </div>
+  </div>
+
+  <div>
     <h3>Source</h3>
     <select id="driveSelect"></select>
     <button class="secondary" id="scanBtn" style="width:100%; margin-top:6px;">Scan for videos</button>
@@ -421,6 +464,7 @@
 let files = [];          // all scanned files (excluding already-imported are still shown, greyed)
 let selected = new Set();
 let showAlreadyImported = false;
+let currentMode = 'video'; // 'video' or 'photo' — controls which extensions/metadata/naming apply
 let lastClickedIndex = null;
 let batches = [];        // {eventName, destFolder, files: [...]}
 
@@ -448,6 +492,9 @@ async function loadDrives() {
   sel.appendChild(manual);
 }
 
+let activeScanJobId = null;       // guards against a stale poll from a superseded scan
+let metadataStillLoading = false; // lets tooltips distinguish "loading" from "genuinely no metadata"
+
 document.getElementById('scanBtn').addEventListener('click', async () => {
   let source = document.getElementById('driveSelect').value;
   if (source === '__manual__' || !source) {
@@ -455,14 +502,86 @@ document.getElementById('scanBtn').addEventListener('click', async () => {
     if (!source) return;
   }
   status.textContent = 'Scanning...';
-  const res = await fetch('/api/scan?source=' + encodeURIComponent(source));
+  const res = await fetch('/api/scan?source=' + encodeURIComponent(source) + '&mode=' + currentMode);
   const data = await res.json();
   if (data.error) { status.textContent = data.error; return; }
+
   files = data.files;
   assignTimeGroups(files);
   selected.clear();
+  metadataStillLoading = true;
   renderGrid();
-  status.textContent = `Found ${files.length} video file(s), ${files.filter(f=>f.already_imported).length} already imported.`;
+
+  const kind = currentMode === 'video' ? 'video' : 'photo';
+  status.textContent = `Found ${files.length} ${kind} file(s), ${files.filter(f=>f.already_imported).length} already imported. Loading details...`;
+
+  activeScanJobId = data.metadata_job_id;
+  if (activeScanJobId) pollScanMetadata(activeScanJobId);
+});
+
+async function pollScanMetadata(jobId) {
+  if (jobId !== activeScanJobId) return; // a newer scan has replaced this one
+
+  let job;
+  try {
+    const res = await fetch('/api/scan_metadata/' + jobId);
+    job = await res.json();
+  } catch (e) {
+    return; // network hiccup — the next scan will just retry fresh
+  }
+  if (jobId !== activeScanJobId) return; // re-check after the await
+
+  if (job.metadata) {
+    let changed = false;
+    files.forEach((f) => {
+      const meta = job.metadata[f.path];
+      if (meta) {
+        Object.assign(f, meta);
+        changed = true;
+      }
+    });
+    if (changed) {
+      assignTimeGroups(files);
+      renderGrid();
+    }
+  }
+
+  if (job.status === 'complete') {
+    metadataStillLoading = false;
+    const kind = currentMode === 'video' ? 'video' : 'photo';
+    status.textContent = `Found ${files.length} ${kind} file(s), ${files.filter(f=>f.already_imported).length} already imported.`;
+    renderGrid(); // one more pass so tooltips drop the "loading" placeholder
+    return;
+  }
+
+  setTimeout(() => pollScanMetadata(jobId), 500);
+}
+
+document.querySelectorAll('.mode-toggle-option').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const newMode = btn.dataset.mode;
+    if (newMode === currentMode) return;
+    currentMode = newMode;
+
+    document.querySelectorAll('.mode-toggle-option').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    document.getElementById('modeToggleSlider').style.transform =
+      newMode === 'photo' ? 'translateX(100%)' : 'translateX(0)';
+
+    document.getElementById('scanBtn').textContent =
+      newMode === 'photo' ? 'Scan for photos' : 'Scan for videos';
+
+    // each mode remembers its own last-used destination — switching video/photo
+    // is common enough (and the paths similar-looking enough) that sharing one
+    // folder here would be an easy way to import into the wrong place
+    document.getElementById('destFolder').value = lastDestFolders[newMode] || '';
+
+    // switching modes invalidates the current file list/selection/queue context
+    files = [];
+    selected.clear();
+    renderGrid();
+    status.textContent = '';
+  });
 });
 
 function assignTimeGroups(fileList) {
@@ -506,12 +625,17 @@ function renderGrid() {
 
     const dateTime = document.createElement('div');
     dateTime.className = 'date-time';
-    dateTime.textContent = f.date_time || '';
+    const dateTimeParts = [f.date_time, currentMode === 'photo' ? f.iso : null].filter(Boolean);
+    dateTime.textContent = dateTimeParts.join(' · ');
 
     const tooltip = document.createElement('div');
     tooltip.className = 'tooltip';
-    const tooltipParts = [f.resolution, f.bit_depth, f.chroma].filter(Boolean);
-    tooltip.textContent = tooltipParts.length ? tooltipParts.join(' · ') : 'No metadata available';
+    const tooltipParts = currentMode === 'video'
+      ? [f.resolution, f.bit_depth, f.chroma].filter(Boolean)
+      : [f.resolution, f.fstop, f.shutter_speed].filter(Boolean);
+    tooltip.textContent = tooltipParts.length
+      ? tooltipParts.join(' · ')
+      : (metadataStillLoading ? 'Loading metadata...' : 'No metadata available');
 
     const thumbWrap = document.createElement('div');
     thumbWrap.className = 'thumb-wrap';
@@ -572,12 +696,13 @@ document.getElementById('browseBtn').addEventListener('click', async () => {
   document.getElementById('browseBtn').textContent = 'Opening...';
   document.getElementById('browseBtn').disabled = true;
   try {
-    const res = await fetch('/api/pick_folder?start=' + encodeURIComponent(current));
+    const res = await fetch('/api/pick_folder?start=' + encodeURIComponent(current) + '&mode=' + currentMode);
     const data = await res.json();
     if (data.error) {
       alert(data.error);
     } else if (data.path) {
       document.getElementById('destFolder').value = data.path;
+      lastDestFolders[currentMode] = data.path;
       const eventNameField = document.getElementById('eventName');
       if (!eventNameField.value.trim()) {
         // auto-fill event name from the folder's own name, stripping a
@@ -649,13 +774,16 @@ async function runBatch(b) {
   document.getElementById('progressFill').style.width = '0%';
   document.getElementById('progressStats').textContent = '';
 
+  lastDestFolders[currentMode] = b.destFolder; // keep cache in sync even for manually-typed paths
+
   const startRes = await fetch('/api/start_import_batch', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       event_name: b.eventName,
       dest_folder: b.destFolder,
-      files: b.files.map(f => ({ path: f.path, filename: f.filename, size: f.size })),
+      mode: currentMode,
+      files: b.files.map(f => ({ path: f.path, filename: f.filename, size: f.size, date_time: f.date_time })),
     }),
   });
   const { job_id } = await startRes.json();
@@ -1053,13 +1181,16 @@ document.getElementById('resetThemeBtn').addEventListener('click', async () => {
   await saveThemeSetting();
 });
 
+let lastDestFolders = { video: '', photo: '' }; // cached so mode toggle can switch instantly without a refetch
+
 async function loadSettings() {
   try {
     const res = await fetch('/api/settings');
     const data = await res.json();
-    if (data.last_dest_folder) {
-      document.getElementById('destFolder').value = data.last_dest_folder;
-    }
+    lastDestFolders.video = data.last_dest_folder_video || '';
+    lastDestFolders.photo = data.last_dest_folder_photo || '';
+    document.getElementById('destFolder').value = lastDestFolders[currentMode];
+
     const accentColor = data.accent_color || '#c9a24b';
     setAccentColor(accentColor);
     document.getElementById('accentColorPicker').value = accentColor;
