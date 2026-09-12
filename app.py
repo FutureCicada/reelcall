@@ -5,6 +5,7 @@ Run: python app.py, then open http://127.0.0.1:5151
 """
 
 import calendar
+import concurrent.futures
 import hashlib
 import json
 import os
@@ -28,7 +29,16 @@ DB_PATH = Path(__file__).parent / "imported.db"
 THUMB_CACHE = Path(tempfile.gettempdir()) / "s1rii_thumbs"
 THUMB_CACHE.mkdir(exist_ok=True)
 
-VIDEO_EXTENSIONS = {".mov"}  # camera JPG/RW2 are always ignored
+VIDEO_EXTENSIONS = {".mov"}
+# RAW photo formats, keyed by manufacturer for easy expansion later.
+RAW_EXTENSIONS = {
+    ".rw2",          # Panasonic / Lumix
+    ".cr2", ".cr3",  # Canon
+    ".nef",          # Nikon
+    ".arw",          # Sony
+}
+JPEG_EXTENSIONS = {".jpg", ".jpeg"}
+PHOTO_EXTENSIONS = RAW_EXTENSIONS | JPEG_EXTENSIONS
 
 
 # ---------- DB ----------
@@ -197,41 +207,186 @@ def get_video_metadata(path):
     return result
 
 
-def scan_source(source_root):
-    """Return video files under source_root, newest-safe sorted, excluding already imported."""
-    conn = get_db()
-    files = []
+def get_photo_metadata(path):
+    """Extract resolution, f-stop, shutter speed, ISO, and capture date/time via exiftool.
+    Single-file version — kept for one-off lookups, but scan_source uses the
+    batched version below since spawning exiftool per file is very slow on a
+    card with hundreds of RAW files."""
+    batch = get_photo_metadata_batch([path])
+    return batch.get(str(path), {
+        "resolution": None, "fstop": None, "shutter_speed": None,
+        "iso": None, "date_time": None,
+    })
+
+
+EXIFTOOL_BATCH_SIZE = 50   # smaller chunks = more visible waves of progress as they land
+METADATA_WORKERS = 4       # how many exiftool chunk calls run concurrently
+
+
+def chunked(items, size):
+    for i in range(0, len(items), size):
+        yield items[i:i + size]
+
+
+def _run_metadata_chunk(chunk):
+    """Runs one exiftool call for a chunk of paths, returns its parsed results dict."""
+    empty_result = {"resolution": None, "fstop": None, "shutter_speed": None, "iso": None, "date_time": None}
+    chunk_results = {}
+    try:
+        proc = subprocess.run(
+            [
+                "exiftool", "-fast2", "-j", "-DateTimeOriginal", "-ImageSize",
+                "-FNumber", "-ShutterSpeed", "-ISO",
+            ] + [str(p) for p in chunk],
+            capture_output=True, text=True, timeout=120,
+        )
+        data = json.loads(proc.stdout)
+    except Exception:
+        data = []
+
+    for info in data:
+        source_file = info.get("SourceFile")
+        if not source_file:
+            continue
+
+        result = dict(empty_result)
+        if info.get("ImageSize"):
+            result["resolution"] = str(info["ImageSize"])
+        if info.get("FNumber") is not None:
+            result["fstop"] = f"f/{info['FNumber']}"
+        if info.get("ShutterSpeed"):
+            result["shutter_speed"] = str(info["ShutterSpeed"])
+        if info.get("ISO") is not None:
+            result["iso"] = f"ISO {info['ISO']}"
+
+        date_str = info.get("DateTimeOriginal")  # exiftool format: "2026:08:23 14:05:12"
+        if date_str:
+            try:
+                dt = datetime.strptime(date_str, "%Y:%m:%d %H:%M:%S")
+                result["date_time"] = dt.strftime("%Y-%m-%d %I:%M %p")
+            except ValueError:
+                pass
+
+        # exiftool always reports SourceFile with forward slashes, even on
+        # Windows — normalize here so the lookup in scan_source matches
+        # regardless of which separator style the caller's paths use
+        chunk_results[source_file.replace("\\", "/")] = result
+
+    return chunk_results
+
+
+def get_photo_metadata_batch(paths):
+    """
+    exiftool invocations across chunks of paths, run concurrently, instead of
+    one process per file run one at a time. exiftool's own startup overhead
+    (spawning a new process each time) dominates on large batches — a card
+    with a few hundred RAW files can take minutes if called one file at a
+    time and sequentially, and seconds when batched and parallelized.
+
+    Chunked rather than one giant call for the whole card: Windows caps how
+    long a single command line can be (~32K characters), and a few hundred
+    full file paths in one invocation can exceed that, which fails the whole
+    call silently rather than partially. Uses -fast2 since we only need a
+    handful of early-EXIF tags — skips exiftool's slower full-file scanning.
+    Returns {path_string: metadata_dict}.
+    """
+    if not paths:
+        return {}
+
+    results = {}
+    chunks = list(chunked(paths, EXIFTOOL_BATCH_SIZE))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=METADATA_WORKERS) as executor:
+        for chunk_result in executor.map(_run_metadata_chunk, chunks):
+            results.update(chunk_result)
+
+    return results
+
+
+def find_media_candidates(source_root, mode="video"):
+    """Fast filesystem walk only — no metadata extraction. Returns a list of
+    (full_path, filename, size, mtime) tuples. This is the part that should
+    stay quick regardless of card size, since metadata (which needs exiftool/
+    ffprobe subprocess calls) is fetched separately and asynchronously."""
+    extensions = VIDEO_EXTENSIONS if mode == "video" else PHOTO_EXTENSIONS
+    candidates = []
     for dirpath, _, filenames in os.walk(source_root):
         for f in filenames:
             ext = Path(f).suffix.lower()
-            if ext not in VIDEO_EXTENSIONS:
-                continue  # skips .jpg/.rw2/.thm/etc automatically
+            if ext not in extensions:
+                continue
             full_path = Path(dirpath) / f
             try:
                 size = full_path.stat().st_size
                 mtime = full_path.stat().st_mtime
             except OSError:
                 continue
-            already = is_already_imported(conn, f, size)
-            metadata = get_video_metadata(full_path)
-            files.append({
-                "path": str(full_path),
-                "filename": f,
-                "size": size,
-                "mtime": mtime,
-                "already_imported": already,
-                "resolution": metadata["resolution"],
-                "bit_depth": metadata["bit_depth"],
-                "chroma": metadata["chroma"],
-                "date_time": metadata["date_time"],
-            })
-    conn.close()
-    files.sort(key=lambda x: x["mtime"])
-    return files
+            candidates.append((full_path, f, size, mtime))
+    candidates.sort(key=lambda c: c[3])  # by mtime, same order the grid displays
+    return candidates
+
+
+def empty_metadata_fields(mode):
+    if mode == "video":
+        return {"resolution": None, "bit_depth": None, "chroma": None, "date_time": None}
+    return {"resolution": None, "fstop": None, "shutter_speed": None, "iso": None, "date_time": None}
+
+
+def compute_metadata_job(job_id, candidates, mode):
+    """
+    Runs in a background thread. Fetches real metadata (resolution, EXIF
+    fields, capture date) for every candidate, updating scan_jobs after each
+    chunk finishes — not just once at the very end — so a poll mid-flight
+    sees a growing partial result instead of nothing until everything's done.
+    """
+    accumulated = {}
+
+    def publish():
+        with scan_jobs_lock:
+            job = scan_jobs.get(job_id)
+            if job is not None:
+                job["metadata"] = dict(accumulated)
+
+    if mode == "photo":
+        chunk_groups = list(chunked(candidates, EXIFTOOL_BATCH_SIZE))
+        with concurrent.futures.ThreadPoolExecutor(max_workers=METADATA_WORKERS) as executor:
+            futures = {
+                executor.submit(_run_metadata_chunk, [c[0] for c in group]): group
+                for group in chunk_groups
+            }
+            for future in concurrent.futures.as_completed(futures):
+                group = futures[future]
+                metadata_by_path = future.result()
+                for full_path, f, size, mtime in group:
+                    metadata = dict(metadata_by_path.get(
+                        str(full_path).replace("\\", "/"), empty_metadata_fields("photo")
+                    ))
+                    if metadata["date_time"] is None:
+                        try:
+                            dt = datetime.fromtimestamp(mtime)
+                            metadata["date_time"] = dt.strftime("%Y-%m-%d %I:%M %p")
+                        except OSError:
+                            pass
+                    accumulated[str(full_path)] = metadata
+                publish()  # this chunk's results are visible to the next poll immediately
+    else:
+        for full_path, f, size, mtime in candidates:
+            accumulated[str(full_path)] = get_video_metadata(full_path)
+            publish()
+
+    with scan_jobs_lock:
+        job = scan_jobs.get(job_id)
+        if job is not None:
+            job["metadata"] = dict(accumulated)
+            job["status"] = "complete"
 
 
 def thumb_cache_key(path):
     return hashlib.md5(path.encode("utf-8")).hexdigest() + ".jpg"
+
+
+def thumb_cache_key_large(path):
+    # separate cache namespace from the grid-size thumbnail for the same file
+    return hashlib.md5((path + "|large").encode("utf-8")).hexdigest() + ".jpg"
 
 
 def generate_thumbnail(video_path):
@@ -254,6 +409,127 @@ def generate_thumbnail(video_path):
         return None
 
 
+def generate_thumbnail_large(video_path):
+    """Same idea as generate_thumbnail but sized for the lightbox instead of the grid."""
+    cache_file = THUMB_CACHE / thumb_cache_key_large(video_path)
+    if cache_file.exists():
+        return cache_file
+    try:
+        subprocess.run(
+            [
+                "ffmpeg", "-y", "-ss", "1", "-i", video_path,
+                "-frames:v", "1", "-vf", "scale=1600:-1",
+                str(cache_file),
+            ],
+            check=True,
+            capture_output=True,
+            timeout=20,
+        )
+        return cache_file if cache_file.exists() else None
+    except Exception:
+        return None
+
+
+def generate_jpeg_thumbnail(jpeg_path):
+    """JPEGs are already displayable — just resize with ffmpeg, no need for
+    the exiftool preview-extraction dance RAW files need."""
+    cache_file = THUMB_CACHE / thumb_cache_key(jpeg_path)
+    if cache_file.exists():
+        return cache_file
+    try:
+        subprocess.run(
+            ["ffmpeg", "-y", "-i", str(jpeg_path), "-vf", "scale=320:-1", str(cache_file)],
+            check=True,
+            capture_output=True,
+            timeout=15,
+        )
+        return cache_file if cache_file.exists() else None
+    except Exception:
+        return None
+
+
+def generate_photo_thumbnail(photo_path):
+    """RAW files don't decode with ffmpeg — extract the embedded preview JPEG instead.
+    Different manufacturers/models expose it under different tag names, so try a
+    few in order of typical quality/availability."""
+    cache_file = THUMB_CACHE / thumb_cache_key(photo_path)
+    if cache_file.exists():
+        return cache_file
+    for tag in ("PreviewImage", "JpgFromRaw", "ThumbnailImage"):
+        try:
+            proc = subprocess.run(
+                ["exiftool", "-b", f"-{tag}", str(photo_path)],
+                capture_output=True,
+                timeout=15,
+            )
+            # sanity-check we actually got image bytes back, not an empty/error response
+            if proc.returncode == 0 and proc.stdout and len(proc.stdout) > 500:
+                cache_file.write_bytes(proc.stdout)
+                return cache_file
+        except Exception:
+            continue
+    return None
+
+
+def generate_photo_thumbnails_batch(paths):
+    """
+    Pre-warms the thumbnail cache for many RAW files in a handful of exiftool
+    calls instead of one process per file. Same spawn-overhead problem as the
+    metadata extraction, so the fix is the same shape: batch it.
+
+    exiftool's -w flag writes each file's extracted preview to its own output
+    file (named from that source file), so — unlike naively concatenating
+    stdout across files — there's no risk of a preview ending up attached to
+    the wrong photo if some files in the batch don't have a given preview tag.
+    Meant to be run in a background thread; doesn't return anything, callers
+    just check the cache afterward.
+    """
+    to_process = [Path(p) for p in paths if not (THUMB_CACHE / thumb_cache_key(str(p))).exists()]
+    if not to_process:
+        return
+
+    tmp_dir = Path(tempfile.mkdtemp(prefix="reelcall_preview_"))
+    try:
+        remaining = to_process
+        for tag in ("PreviewImage", "JpgFromRaw", "ThumbnailImage"):
+            if not remaining:
+                break
+
+            next_remaining = []
+            for chunk in chunked(remaining, EXIFTOOL_BATCH_SIZE):
+                try:
+                    subprocess.run(
+                        ["exiftool", "-b", f"-{tag}", "-w", str(tmp_dir / "%f_%e.jpg")]
+                        + [str(p) for p in chunk],
+                        capture_output=True,
+                        timeout=300,
+                    )
+                except Exception:
+                    pass
+
+                # match output files back to source files case-insensitively —
+                # exiftool's naming pattern preserves the source extension's case,
+                # which can vary between cameras/cards
+                produced = {out.stem.lower(): out for out in tmp_dir.glob("*.jpg")}
+
+                for p in chunk:
+                    key = f"{p.stem}_{p.suffix.lstrip('.')}".lower()
+                    out_file = produced.get(key)
+                    if out_file and out_file.stat().st_size > 500:
+                        cache_file = THUMB_CACHE / thumb_cache_key(str(p))
+                        try:
+                            shutil.copy2(out_file, cache_file)
+                        except Exception:
+                            pass
+                        out_file.unlink(missing_ok=True)
+                    else:
+                        next_remaining.append(p)
+
+            remaining = next_remaining
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
 # ---------- routes ----------
 
 @app.route("/")
@@ -266,13 +542,61 @@ def api_drives():
     return jsonify({"drives": find_removable_drives()})
 
 
+scan_jobs = {}
+scan_jobs_lock = threading.Lock()
+
+
 @app.route("/api/scan")
 def api_scan():
     source = request.args.get("source")
+    mode = request.args.get("mode", "video")
     if not source or not Path(source).exists():
         return jsonify({"error": "Source path not found"}), 400
-    files = scan_source(source)
-    return jsonify({"files": files})
+
+    conn = get_db()
+    candidates = find_media_candidates(source, mode)
+
+    # fast pass: filenames, sizes, dates, dedup status — no exiftool/ffprobe yet
+    files = []
+    for full_path, f, size, mtime in candidates:
+        entry = {
+            "path": str(full_path),
+            "filename": f,
+            "size": size,
+            "mtime": mtime,
+            "already_imported": is_already_imported(conn, f, size),
+        }
+        entry.update(empty_metadata_fields(mode))
+        files.append(entry)
+    conn.close()
+
+    job_id = uuid.uuid4().hex
+    with scan_jobs_lock:
+        scan_jobs[job_id] = {"status": "running", "metadata": {}}
+    threading.Thread(
+        target=compute_metadata_job, args=(job_id, candidates, mode), daemon=True
+    ).start()
+
+    if mode == "photo" and files:
+        # pre-warm RAW thumbnails in the background — the exiftool preview
+        # extraction is the slow part worth pre-warming. JPEGs resize fast
+        # enough via ffmpeg that lazy per-request generation is fine as-is.
+        raw_paths = [f["path"] for f in files if Path(f["path"]).suffix.lower() in RAW_EXTENSIONS]
+        if raw_paths:
+            threading.Thread(
+                target=generate_photo_thumbnails_batch, args=(raw_paths,), daemon=True
+            ).start()
+
+    return jsonify({"files": files, "metadata_job_id": job_id})
+
+
+@app.route("/api/scan_metadata/<job_id>")
+def api_scan_metadata(job_id):
+    with scan_jobs_lock:
+        job = scan_jobs.get(job_id)
+        if job is None:
+            return jsonify({"error": "job not found"}), 404
+        return jsonify(dict(job))
 
 
 @app.route("/api/settings", methods=["GET", "POST"])
@@ -283,12 +607,21 @@ def api_settings():
             set_setting(key, value)
         return jsonify({"ok": True})
     return jsonify({
-        "last_dest_folder": get_setting("last_dest_folder"),
+        "last_dest_folder_video": get_setting("last_dest_folder_video"),
+        "last_dest_folder_photo": get_setting("last_dest_folder_photo"),
         "accent_color": get_setting("accent_color", "#c9a24b"),
         "accent_favorites": get_setting("accent_favorites", "[]"),
         "panel_color": get_setting("panel_color", "#232323"),
         "bg_color": get_setting("bg_color", "#1a1a1a"),
         "theme_favorites": get_setting("theme_favorites", "[]"),
+        "lightbox_prefs_video": get_setting(
+            "lightbox_prefs_video",
+            '{"always":["filename","date_time"],"hover":["resolution","bit_depth","chroma"]}',
+        ),
+        "lightbox_prefs_photo": get_setting(
+            "lightbox_prefs_photo",
+            '{"always":["filename","date_time","iso"],"hover":["resolution","fstop","shutter_speed"]}',
+        ),
     })
 
 
@@ -299,15 +632,18 @@ def api_pick_folder():
         import tkinter as tk
         from tkinter import filedialog
 
+        mode = request.args.get("mode", "video")
+        setting_key = f"last_dest_folder_{mode}"
+
         root = tk.Tk()
         root.withdraw()
         root.attributes("-topmost", True)  # bring dialog to front
-        starting_dir = request.args.get("start") or get_setting("last_dest_folder") or str(Path.home())
+        starting_dir = request.args.get("start") or get_setting(setting_key) or str(Path.home())
         path = filedialog.askdirectory(initialdir=starting_dir, title="Select destination folder")
         root.destroy()
         if not path:
             return jsonify({"path": None})  # user cancelled
-        set_setting("last_dest_folder", path)
+        set_setting(setting_key, path)
         return jsonify({"path": path})
     except Exception as e:
         return jsonify({"error": f"Folder picker unavailable: {e}"}), 500
@@ -316,11 +652,31 @@ def api_pick_folder():
 @app.route("/api/thumbnail")
 def api_thumbnail():
     path = request.args.get("path")
+    size = request.args.get("size", "grid")  # 'grid' or 'large' (lightbox)
     if not path or not Path(path).exists():
         return jsonify({"error": "not found"}), 404
-    thumb = generate_thumbnail(path)
+
+    ext = Path(path).suffix.lower()
+    if ext in JPEG_EXTENSIONS:
+        if size == "large":
+            # already a real displayable image — no need to regenerate anything
+            return send_file(path, mimetype="image/jpeg")
+        thumb = generate_jpeg_thumbnail(path)
+        error_msg = "thumbnail generation failed (is ffmpeg installed?)"
+    elif ext in RAW_EXTENSIONS:
+        # the embedded preview extracted here is already native-resolution,
+        # so the same cached file serves both the grid and the lightbox
+        thumb = generate_photo_thumbnail(path)
+        error_msg = "thumbnail generation failed (is exiftool installed?)"
+    else:
+        if size == "large":
+            thumb = generate_thumbnail_large(path)
+        else:
+            thumb = generate_thumbnail(path)
+        error_msg = "thumbnail generation failed (is ffmpeg installed?)"
+
     if thumb is None:
-        return jsonify({"error": "thumbnail generation failed (is ffmpeg installed?)"}), 500
+        return jsonify({"error": error_msg}), 500
     return send_file(thumb, mimetype="image/jpeg")
 
 
@@ -332,20 +688,23 @@ import_jobs_lock = threading.Lock()
 COPY_CHUNK_SIZE = 4 * 1024 * 1024  # 4MB
 
 
-def resolve_dest_root_and_month(browsed_folder, event_name):
+def resolve_event_folder(browsed_folder, event_name):
     """
-    If the browsed folder already matches this event (i.e. it's named
-    'N - EventName'), reuse it as-is and use ITS month number for file
-    naming — not today's date. This matters when importing footage from
-    an earlier month into a folder created back then (e.g. importing July
-    footage in August shouldn't create a new "8 - EventName" folder next
-    to the existing "7 - EventName" one).
+    Shared by both video and photo imports. If the browsed folder already
+    matches this event (i.e. it's named 'N - EventName'), reuse it as-is
+    and return ITS month number — not today's date. This matters when
+    importing footage from an earlier month into a folder created back
+    then (e.g. importing July footage in August shouldn't create a new
+    "8 - EventName" folder next to the existing "7 - EventName" one).
 
     Otherwise, treat the browsed folder as a parent and create a new
     subfolder using the current month.
+
+    Returns (dest_root, folder_month_num). Video naming uses the month
+    number to look up a month name; photo naming ignores it entirely
+    since each photo's filename uses its own capture date instead.
     """
     current_month_num = datetime.now().month
-    current_month_name = calendar.month_name[current_month_num]
 
     match = re.match(r"^(\d{1,2})\s*-\s*(.+)$", browsed_folder.name.strip())
     if match:
@@ -353,32 +712,69 @@ def resolve_dest_root_and_month(browsed_folder, event_name):
         folder_event_name = match.group(2).strip()
         if 1 <= folder_month_num <= 12 and folder_event_name.lower() == event_name.strip().lower():
             dest_root = browsed_folder
-            month_name = calendar.month_name[folder_month_num]
             dest_root.mkdir(parents=True, exist_ok=True)
-            return dest_root, month_name
+            return dest_root, folder_month_num
 
     # not an existing matching folder — create a new one using the current month
     folder_name = f"{current_month_num} - {event_name}"
     dest_root = browsed_folder / folder_name
     dest_root.mkdir(parents=True, exist_ok=True)
-    return dest_root, current_month_name
+    return dest_root, current_month_num
 
 
-def run_import_job(job_id, files, event_name, browsed_folder_str):
+def copy_single_file(src, dest_path, job_id, bytes_done):
+    """Chunked copy with live progress reporting. Returns the updated
+    bytes_done total; raises on failure so the caller can record an error."""
+    with open(src, "rb") as fsrc, open(dest_path, "wb") as fdst:
+        while True:
+            chunk = fsrc.read(COPY_CHUNK_SIZE)
+            if not chunk:
+                break
+            fdst.write(chunk)
+            bytes_done += len(chunk)
+            with import_jobs_lock:
+                import_jobs[job_id]["bytes_done"] = bytes_done
+    shutil.copystat(src, dest_path)  # preserve timestamps, like copy2
+    return bytes_done
+
+
+def run_import_job(job_id, files, event_name, browsed_folder_str, mode="video"):
     browsed_folder = Path(browsed_folder_str)
-    dest_root, month = resolve_dest_root_and_month(browsed_folder, event_name)
-    set_setting("last_dest_folder", str(browsed_folder))
+    dest_root, folder_month_num = resolve_event_folder(browsed_folder, event_name)
+    set_setting(f"last_dest_folder_{mode}", str(browsed_folder))
 
     conn = get_db()
-    existing = list(dest_root.glob(f"{month}_{event_name}_s00e*.mov"))
-    start_seq = len(existing) + 1
-
     results = []
     bytes_done = 0
 
+    if mode == "video":
+        month = calendar.month_name[folder_month_num]
+        existing = list(dest_root.glob(f"{month}_{event_name}_s00e*.mov"))
+        start_seq = len(existing) + 1
+    else:
+        # photo sequence is folder-wide and continuous across every capture
+        # date already in this folder — NOT reset per day, and counted across
+        # every photo extension (RAW or JPEG) so a mixed-format folder still
+        # shares one counter
+        existing_count = 0
+        for ext in PHOTO_EXTENSIONS:
+            existing_count += len(list(dest_root.glob(f"*_{event_name}_*{ext}")))
+        start_seq = existing_count + 1
+
     for i, f in enumerate(files, start=start_seq):
         src = Path(f["path"])
-        new_name = f"{month}_{event_name}_s00e{i:02d}.mov"
+
+        if mode == "video":
+            new_name = f"{calendar.month_name[folder_month_num]}_{event_name}_s00e{i:02d}.mov"
+        else:
+            file_date_time = f.get("date_time")  # "2026-08-23 02:05 PM" from scan metadata
+            if file_date_time:
+                date_part = file_date_time.split(" ")[0].replace("-", "")  # -> "20260823"
+            else:
+                date_part = datetime.now().strftime("%Y%m%d")
+            ext = src.suffix.lower()
+            new_name = f"{date_part}_{event_name}_{i}{ext}"
+
         dest_path = dest_root / new_name
 
         with import_jobs_lock:
@@ -393,16 +789,7 @@ def run_import_job(job_id, files, event_name, browsed_folder_str):
             continue
 
         try:
-            with open(src, "rb") as fsrc, open(dest_path, "wb") as fdst:
-                while True:
-                    chunk = fsrc.read(COPY_CHUNK_SIZE)
-                    if not chunk:
-                        break
-                    fdst.write(chunk)
-                    bytes_done += len(chunk)
-                    with import_jobs_lock:
-                        import_jobs[job_id]["bytes_done"] = bytes_done
-            shutil.copystat(src, dest_path)  # preserve timestamps, like copy2
+            bytes_done = copy_single_file(src, dest_path, job_id, bytes_done)
         except Exception as e:
             results.append({"filename": f["filename"], "status": "error", "error": str(e)})
             with import_jobs_lock:
@@ -428,6 +815,7 @@ def api_start_import_batch():
     files = data.get("files", [])
     event_name = sanitize_event_name(data.get("event_name", "Event"))
     dest_folder = data.get("dest_folder", str(Path.home() / "Videos" / "Imports"))
+    mode = data.get("mode", "video")
 
     job_id = uuid.uuid4().hex
     total_bytes = sum(f.get("size", 0) for f in files)
@@ -447,7 +835,7 @@ def api_start_import_batch():
         }
 
     thread = threading.Thread(
-        target=run_import_job, args=(job_id, files, event_name, dest_folder), daemon=True
+        target=run_import_job, args=(job_id, files, event_name, dest_folder, mode), daemon=True
     )
     thread.start()
     return jsonify({"job_id": job_id})

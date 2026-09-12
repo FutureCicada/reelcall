@@ -54,7 +54,7 @@
     overflow-y: auto;
     padding: 16px;
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
     gap: 12px;
     align-content: start;
   }
@@ -77,7 +77,7 @@
     background: rgba(255, 255, 255, 0.08);
   }
   .card.group-b .date-time { border-radius: 0 0 4px 4px; }
-  .card img { width: 100%; height: 100px; object-fit: cover; display: block; background: #111; }
+  .card img { width: 100%; aspect-ratio: 1.6 / 1; object-fit: cover; display: block; background: #111; }
   .card .name { font-size: 11px; padding: 6px 6px 2px 6px; color: var(--muted); word-break: break-all; }
   .card .date-time { font-size: 10px; padding: 0 6px 6px 6px; color: #6a6a6a; }
   .card .check {
@@ -103,6 +103,23 @@
     z-index: 4;
   }
   .thumb-wrap:hover .tooltip { display: block; }
+  .card .lightbox-trigger {
+    display: none;
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    width: 26px;
+    height: 24px;
+    padding: 3px;
+    border-radius: 4px;
+    background: rgba(0, 0, 0, 0.5);
+    color: #fff;
+    cursor: pointer;
+    z-index: 6;
+  }
+  .card .lightbox-trigger svg { width: 100%; height: 100%; display: block; }
+  .thumb-wrap:hover .lightbox-trigger { display: block; }
+  .card .lightbox-trigger:hover { background: rgba(0, 0, 0, 0.75); }
   input, select, button {
     background: var(--panel);
     border: 1px solid var(--border);
@@ -352,6 +369,149 @@
     display: none;
   }
   .theme-swatch:hover .remove-fav { display: block; }
+
+  .lightbox-overlay {
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.88);
+    z-index: 200;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+  }
+  .lightbox-overlay.open { display: flex; }
+  .lightbox-stage {
+    position: relative;
+    max-width: 90vw;
+    max-height: 82vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .lightbox-stage img {
+    max-width: 90vw;
+    max-height: 82vh;
+    object-fit: contain;
+    display: block;
+    border-radius: 4px;
+  }
+  .lightbox-close {
+    position: absolute;
+    top: 18px;
+    right: 24px;
+    background: rgba(0, 0, 0, 0.5);
+    color: #fff;
+    border: none;
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    font-size: 22px;
+    line-height: 1;
+    cursor: pointer;
+    z-index: 210;
+  }
+  .lightbox-nav {
+    position: absolute;
+    top: 50%;
+    transform: translateY(-50%);
+    background: rgba(0, 0, 0, 0.5);
+    color: #fff;
+    border: none;
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    font-size: 20px;
+    cursor: pointer;
+    z-index: 210;
+  }
+  .lightbox-nav:disabled { opacity: 0.25; cursor: not-allowed; }
+  .lightbox-prev { left: 18px; }
+  .lightbox-next { right: 18px; }
+  .lightbox-meta-always {
+    position: absolute;
+    top: 10px;
+    left: 10px;
+    background: rgba(0, 0, 0, 0.6);
+    color: #eee;
+    font-size: 12px;
+    padding: 6px 10px;
+    border-radius: 4px;
+    line-height: 1.5;
+    pointer-events: none;
+  }
+  .lightbox-meta-hover {
+    display: none;
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    background: rgba(0, 0, 0, 0.6);
+    color: #eee;
+    font-size: 12px;
+    padding: 6px 10px;
+    border-radius: 4px;
+    line-height: 1.5;
+    pointer-events: none;
+  }
+  .lightbox-stage:hover .lightbox-meta-hover { display: block; }
+  .lightbox-settings-trigger {
+    display: none;
+    position: absolute;
+    bottom: 16px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: rgba(0, 0, 0, 0.55);
+    color: #fff;
+    border-radius: 6px;
+    padding: 6px 10px;
+    cursor: pointer;
+    z-index: 210;
+  }
+  .lightbox-overlay:hover .lightbox-settings-trigger,
+  .lightbox-settings-trigger:hover { display: flex; }
+  .lightbox-settings-trigger svg { width: 28px; height: 9px; display: block; }
+  .lightbox-settings-panel {
+    display: none;
+    position: absolute;
+    bottom: 56px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 12px 16px;
+    z-index: 211;
+    min-width: 340px;
+  }
+  .lightbox-settings-panel.open { display: block; }
+  .lightbox-settings-columns {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr;
+    gap: 4px 12px;
+    font-size: 12px;
+  }
+  .lightbox-settings-columns .col-header {
+    color: var(--muted);
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    padding-bottom: 4px;
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 4px;
+  }
+  .lightbox-settings-columns label {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--text);
+    cursor: pointer;
+  }
+  .lightbox-settings-columns input[type="checkbox"] {
+    width: auto;
+    height: auto;
+    padding: 0;
+    margin: 0;
+  }
 </style>
 </head>
 <body>
@@ -441,6 +601,27 @@
   </div>
 </div>
 
+<div id="lightboxOverlay" class="lightbox-overlay">
+  <button id="lightboxClose" class="lightbox-close" aria-label="Close">&times;</button>
+  <button id="lightboxPrev" class="lightbox-nav lightbox-prev" aria-label="Previous">&#10094;</button>
+  <button id="lightboxNext" class="lightbox-nav lightbox-next" aria-label="Next">&#10095;</button>
+  <div class="lightbox-stage" id="lightboxStage">
+    <img id="lightboxImage" src="" alt="">
+    <div id="lightboxMetaAlways" class="lightbox-meta-always"></div>
+    <div id="lightboxMetaHover" class="lightbox-meta-hover"></div>
+    <div id="lightboxSettingsTrigger" class="lightbox-settings-trigger" title="Metadata display options">
+      <svg viewBox="0 0 40 12"><g style="fill:currentColor">
+        <circle cx="6" cy="6" r="4"/>
+        <circle cx="20" cy="6" r="4"/>
+        <circle cx="34" cy="6" r="4"/>
+      </g></svg>
+    </div>
+    <div id="lightboxSettingsPanel" class="lightbox-settings-panel">
+      <div class="lightbox-settings-columns" id="lightboxSettingsColumns"></div>
+    </div>
+  </div>
+</div>
+
 <div id="main">
   <div id="toolbar">
     <strong id="selectedCount">0 selected</strong>
@@ -467,6 +648,40 @@ let showAlreadyImported = false;
 let currentMode = 'video'; // 'video' or 'photo' — controls which extensions/metadata/naming apply
 let lastClickedIndex = null;
 let batches = [];        // {eventName, destFolder, files: [...]}
+let lightboxVisibleIndices = []; // indices into `files` currently shown in the grid, for prev/next nav
+let lightboxPos = -1;            // position within lightboxVisibleIndices, -1 = closed
+let lightboxPrefs = {
+  video: { always: ['filename', 'date_time'], hover: ['resolution', 'bit_depth', 'chroma'] },
+  photo: { always: ['filename', 'date_time', 'iso'], hover: ['resolution', 'fstop', 'shutter_speed'] },
+};
+const LIGHTBOX_FIELDS = {
+  video: [
+    { key: 'filename', label: 'Filename' },
+    { key: 'date_time', label: 'Date/time' },
+    { key: 'resolution', label: 'Resolution' },
+    { key: 'bit_depth', label: 'Bit depth' },
+    { key: 'chroma', label: 'Chroma' },
+  ],
+  photo: [
+    { key: 'filename', label: 'Filename' },
+    { key: 'date_time', label: 'Date/time' },
+    { key: 'resolution', label: 'Resolution' },
+    { key: 'fstop', label: 'F-stop' },
+    { key: 'shutter_speed', label: 'Shutter speed' },
+    { key: 'iso', label: 'ISO' },
+  ],
+};
+const LOUPE_ICON_SVG = `<svg viewBox="0 0 40 36"><g style="fill:none;stroke:currentColor;stroke-width:2.2">
+  <rect x="0" y="27" width="40" height="3" rx="1"/>
+  <rect x="0" y="30" width="40" height="6" rx="1"/>
+  <line x1="3" y1="27" y2="19"/>
+  <line x1="7" y1="27" y2="13"/>
+  <line x1="33" y1="27" y2="13"/>
+  <line x1="37" y1="27" y2="19"/>
+  <path d="M10,27 C10,20 14,13 16,11 L26,11 C28,13 32,20 32,27 Z"/>
+  <rect x="16" y="3" width="10" height="8" rx="1"/>
+  <ellipse cx="21" cy="3" rx="5" ry="1.5"/>
+</g></svg>`;
 
 const grid = document.getElementById('grid');
 const status = document.getElementById('status');
@@ -579,6 +794,7 @@ document.querySelectorAll('.mode-toggle-option').forEach((btn) => {
     // switching modes invalidates the current file list/selection/queue context
     files = [];
     selected.clear();
+    closeLightbox();
     renderGrid();
     status.textContent = '';
   });
@@ -603,8 +819,10 @@ function assignTimeGroups(fileList) {
 
 function renderGrid() {
   grid.innerHTML = '';
+  lightboxVisibleIndices = [];
   files.forEach((f, idx) => {
     if (f.already_imported && !showAlreadyImported) return; // hidden by toggle, but idx stays stable for selection
+    lightboxVisibleIndices.push(idx);
 
     const card = document.createElement('div');
     const groupClass = (f.groupIndex % 2 === 0) ? 'group-a' : 'group-b';
@@ -637,10 +855,20 @@ function renderGrid() {
       ? tooltipParts.join(' · ')
       : (metadataStillLoading ? 'Loading metadata...' : 'No metadata available');
 
+    const lightboxTrigger = document.createElement('div');
+    lightboxTrigger.className = 'lightbox-trigger';
+    lightboxTrigger.title = 'View larger';
+    lightboxTrigger.innerHTML = LOUPE_ICON_SVG;
+    lightboxTrigger.addEventListener('click', (e) => {
+      e.stopPropagation(); // don't also trigger card selection
+      openLightbox(idx);
+    });
+
     const thumbWrap = document.createElement('div');
     thumbWrap.className = 'thumb-wrap';
     thumbWrap.appendChild(img);
     thumbWrap.appendChild(tooltip);
+    thumbWrap.appendChild(lightboxTrigger);
 
     card.appendChild(check);
     card.appendChild(thumbWrap);
@@ -667,6 +895,141 @@ function handleCardClick(idx, e) {
   }
   renderGrid();
 }
+
+// ---------- lightbox ----------
+
+function openLightbox(fileIndex) {
+  const pos = lightboxVisibleIndices.indexOf(fileIndex);
+  if (pos === -1) return; // shouldn't happen, but don't open on a file that isn't in the visible list
+  lightboxPos = pos;
+  document.getElementById('lightboxOverlay').classList.add('open');
+  document.getElementById('lightboxSettingsPanel').classList.remove('open');
+  showLightboxItem();
+}
+
+function closeLightbox() {
+  lightboxPos = -1;
+  document.getElementById('lightboxOverlay').classList.remove('open');
+  document.getElementById('lightboxSettingsPanel').classList.remove('open');
+}
+
+function lightboxNext() {
+  if (lightboxPos < lightboxVisibleIndices.length - 1) {
+    lightboxPos++;
+    showLightboxItem();
+  }
+}
+
+function lightboxPrev() {
+  if (lightboxPos > 0) {
+    lightboxPos--;
+    showLightboxItem();
+  }
+}
+
+function formatMetaValue(f, key) {
+  if (key === 'filename') return f.filename;
+  if (key === 'date_time') return f.date_time || '';
+  return f[key] || '';
+}
+
+function renderLightboxMeta(f) {
+  const prefs = lightboxPrefs[currentMode];
+  const fieldList = LIGHTBOX_FIELDS[currentMode];
+
+  const alwaysLines = fieldList
+    .filter(field => prefs.always.includes(field.key))
+    .map(field => formatMetaValue(f, field.key))
+    .filter(Boolean);
+  const hoverLines = fieldList
+    .filter(field => prefs.hover.includes(field.key))
+    .map(field => formatMetaValue(f, field.key))
+    .filter(Boolean);
+
+  const alwaysEl = document.getElementById('lightboxMetaAlways');
+  const hoverEl = document.getElementById('lightboxMetaHover');
+  alwaysEl.innerHTML = alwaysLines.map(l => `<div>${l}</div>`).join('');
+  hoverEl.innerHTML = hoverLines.map(l => `<div>${l}</div>`).join('');
+  alwaysEl.style.display = alwaysLines.length ? 'block' : 'none';
+}
+
+function showLightboxItem() {
+  const fileIndex = lightboxVisibleIndices[lightboxPos];
+  const f = files[fileIndex];
+
+  const img = document.getElementById('lightboxImage');
+  img.src = '/api/thumbnail?path=' + encodeURIComponent(f.path) + '&size=large';
+
+  renderLightboxMeta(f);
+
+  document.getElementById('lightboxPrev').disabled = lightboxPos === 0;
+  document.getElementById('lightboxNext').disabled = lightboxPos === lightboxVisibleIndices.length - 1;
+}
+
+function renderLightboxSettingsColumns() {
+  const container = document.getElementById('lightboxSettingsColumns');
+  const fieldList = LIGHTBOX_FIELDS[currentMode];
+  const prefs = lightboxPrefs[currentMode];
+
+  let html = '<div class="col-header">Field</div><div class="col-header">On hover</div><div class="col-header">Always overlay</div>';
+  fieldList.forEach(field => {
+    html += `<div>${field.label}</div>`;
+    html += `<label><input type="checkbox" data-field="${field.key}" data-col="hover" ${prefs.hover.includes(field.key) ? 'checked' : ''}></label>`;
+    html += `<label><input type="checkbox" data-field="${field.key}" data-col="always" ${prefs.always.includes(field.key) ? 'checked' : ''}></label>`;
+  });
+  container.innerHTML = html;
+
+  container.querySelectorAll('input[type="checkbox"]').forEach(cb => {
+    cb.addEventListener('change', (e) => {
+      const field = e.target.dataset.field;
+      const col = e.target.dataset.col; // 'hover' or 'always'
+      const list = prefs[col];
+      if (e.target.checked) {
+        if (!list.includes(field)) list.push(field);
+      } else {
+        prefs[col] = list.filter(k => k !== field);
+      }
+      saveLightboxPrefs();
+      showLightboxItem(); // reflect the change immediately on the currently-open image
+    });
+  });
+}
+
+async function saveLightboxPrefs() {
+  const key = 'lightbox_prefs_' + currentMode;
+  await fetch('/api/settings', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ [key]: JSON.stringify(lightboxPrefs[currentMode]) }),
+  });
+}
+
+document.getElementById('lightboxClose').addEventListener('click', closeLightbox);
+document.getElementById('lightboxNext').addEventListener('click', lightboxNext);
+document.getElementById('lightboxPrev').addEventListener('click', lightboxPrev);
+
+document.getElementById('lightboxOverlay').addEventListener('click', (e) => {
+  // clicking the dark backdrop (not the stage/image/controls) closes it
+  if (e.target.id === 'lightboxOverlay') closeLightbox();
+});
+
+document.addEventListener('keydown', (e) => {
+  if (lightboxPos === -1) return; // lightbox not open
+  if (e.key === 'Escape') closeLightbox();
+  else if (e.key === 'ArrowRight') lightboxNext();
+  else if (e.key === 'ArrowLeft') lightboxPrev();
+});
+
+document.getElementById('lightboxSettingsTrigger').addEventListener('click', (e) => {
+  e.stopPropagation();
+  const panel = document.getElementById('lightboxSettingsPanel');
+  const isOpen = panel.classList.toggle('open');
+  if (isOpen) renderLightboxSettingsColumns();
+});
+
+document.getElementById('lightboxSettingsPanel').addEventListener('click', (e) => {
+  e.stopPropagation(); // don't let clicks inside the panel bubble to the backdrop close handler
+});
 
 function updateSelectedCount() {
   document.getElementById('selectedCount').textContent = `${selected.size} selected`;
@@ -1213,6 +1576,17 @@ async function loadSettings() {
       themeFavorites = [];
     }
     renderThemeFavorites();
+
+    try {
+      lightboxPrefs.video = JSON.parse(data.lightbox_prefs_video);
+    } catch (e) {
+      // keep the built-in default already set above
+    }
+    try {
+      lightboxPrefs.photo = JSON.parse(data.lightbox_prefs_photo);
+    } catch (e) {
+      // keep the built-in default already set above
+    }
   } catch (e) {
     // fall back to defaults already set in CSS
   }

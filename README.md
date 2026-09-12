@@ -3,13 +3,15 @@
 A local, browser-based media import tool for photographers and
 videographers who are tired of using a full photo-management suite just to
 get files off a card. Thumbnail grid, drag-select batching, automatic
-dedup, live transfer progress, RAW/JPEG/video support, and a fully
-customizable color theme.
+dedup, live transfer progress, RAW/JPEG/video support, a click-to-enlarge
+lightbox, and a fully customizable color theme.
 
 No cloud, no accounts, no subscriptions — it's a small Flask app that runs
 on your own machine.
 
-![screenshot placeholder](docs/screenshot.png)
+| Video mode | Photo mode |
+|---|---|
+| ![Video grid view](docs/grid-view-videos.png) | ![Photo grid view](docs/grid-view-photos.png) |
 
 ## Features
 
@@ -28,6 +30,22 @@ on your own machine.
 - **Photo — JPEG**: `.jpg`/`.jpeg` auto-detected alongside RAW, with
   lighter/faster thumbnail generation since a JPEG is already a
   displayable image
+
+  | Video hover | Photo hover |
+  |---|---|
+  | ![Video hover metadata](docs/hover-metadata-videos.png) | ![Photo hover metadata](docs/hover-metadata-photos.png) |
+
+- **Lightbox viewer** — hover a thumbnail and click the loupe icon in the
+  corner to open a larger view, with prev/next navigation (arrow keys or
+  on-screen buttons). Works on already-imported files too, not just
+  selectable ones. Hover the lightbox itself to reveal a small settings
+  icon, which opens a panel to choose exactly which metadata fields show
+  always vs. only on hover — independently for Video and Photo mode
+
+  | Video lightbox | Photo lightbox |
+  |---|---|
+  | ![Video lightbox](docs/lightbox-videos.png) | ![Photo lightbox](docs/lightbox-photos.png) |
+
 - **Two-phase loading** — scanning a card returns the file grid (filenames,
   dates, dedup status) almost instantly; EXIF/video metadata and RAW
   thumbnails fill in progressively in the background afterward, so you're
@@ -36,6 +54,9 @@ on your own machine.
   everything between them
 - **Multi-batch import** — queue up several event/folder combos from the
   same card before running them, or import a single selection immediately
+
+  ![Queued batches](docs/batch-queue.png)
+
 - **Smart dedup** — already-imported files (matched by original filename +
   size) show greyed out and can't be re-selected; if you later delete the
   imported copy, it automatically becomes available again. A toggle lets
@@ -55,6 +76,9 @@ on your own machine.
   importing in a later month than the folder was created
 - **Live progress** — percentage, transfer rate, and current/total size
   while a batch copies
+
+  ![Transfer progress](docs/transfer-progress.png)
+
 - **Grouped by day** — thumbnails from the same calendar day get a subtle
   alternating shade so a shoot reads as one visual block
 - **Fully custom theme** — an XY pad to dial in your own panel/background
@@ -62,6 +86,10 @@ on your own machine.
   unreadable regardless of how light or dark you go), a color wheel for
   the accent color, and a favorites system for both, all in a settings
   panel behind the gear icon
+
+  | Theme (panel/background) | Appearance (accent color) |
+  |---|---|
+  | ![Theme XY pad](docs/theme-settings-XYpad.png) | ![Accent color picker](docs/theme-settings-accentpicker.png) |
 
 ## Requirements
 
@@ -119,7 +147,8 @@ whichever one isn't installed.
    files show greyed out by default (toggle "Show already imported" in
    the top-right to reveal them).
 4. Click a file to select it. Shift-click another to select the whole
-   range between them.
+   range between them. Hover a thumbnail and click the loupe icon to open
+   it larger in the lightbox instead.
 5. Type an event name and pick a destination folder (Browse opens a native
    folder picker — each mode remembers its own last-used folder), then
    either:
